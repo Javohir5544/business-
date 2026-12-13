@@ -14,6 +14,7 @@ COPY . .
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN npx prisma generate \
  && npm run build \
+ && mkdir -p public \
  && cp -r public .next/standalone/ \
  && cp -r .next/static .next/standalone/.next/ \
  && chown -R node:node /app
