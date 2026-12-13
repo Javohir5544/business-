@@ -8,6 +8,7 @@ import { HttpError } from "../server/errors";
 import { enqueue } from "../server/jobs";
 import { analyse, answerQuestion, createProject, questionnaireState, recalculate } from "../server/projects";
 import { feasibility } from "../finance/verdict";
+import { MONEY_LABELS, moneySummary } from "../finance/summary";
 import { fmtMoney, fmtNum, fmtPct } from "../format";
 import { LOCALE_LABEL, UI, isLocale, tr, type Locale } from "../i18n";
 import type { Question } from "../questionnaire/questions";
@@ -89,6 +90,13 @@ const T = {
   compareTitle: { uz: "📊 G‘oyalarni solishtirish", ru: "📊 Сравнение идей", en: "📊 Comparing business ideas" },
   settingsTitle: { uz: "Tilni o‘zgartirish:", ru: "Сменить язык:", en: "Change language:" },
 };
+
+const FORM_OFFER = {
+  uz: "Tezroq usul: barcha savollarni bitta formada to‘ldiring (majburiylari * bilan belgilangan). Yoki shu yerda birma-bir javob bering.",
+  ru: "Быстрее: заполните все вопросы в одной форме (обязательные отмечены *). Или отвечайте здесь по одному.",
+  en: "Faster: fill in all questions in one form (required ones are marked *). Or answer them here one by one.",
+};
+const FORM_BUTTON = { uz: "Bitta formada to‘ldirish", ru: "Заполнить одной формой", en: "Fill in one form" };
 
 // ───────────────────────── entry point ─────────────────────────
 
@@ -200,6 +208,9 @@ async function runAction(acc: Awaited<ReturnType<typeof account>>, chatId: numbe
     case "new": {
       const project = await createProject(acc.userId, { locale: L, channel: "TELEGRAM" });
       await setState(acc, { step: "question", projectId: project.id });
+      // Fastest way: the whole questionnaire as one web form, signed in with a one-time link.
+      const token = await issueToken(acc.userId, "login");
+      await sendMessage(chatId, tr(FORM_OFFER, L), [[{ text: `📝 ${tr(FORM_BUTTON, L)}`, url: `${env.appUrl}/auth/telegram?token=${token}&next=${encodeURIComponent(`/app/projects/${project.id}?section=info`)}` }]]);
       await sendMessage(chatId, `ℹ️ ${tr(UI.capitalHint, L)}`);
       return askNext(acc, chatId, project);
     }
@@ -377,15 +388,22 @@ export async function sendSummary(chatId: number | string, project: BusinessProj
   const bar = (x: number) => "█".repeat(Math.max(0, Math.round((x / maxBar) * 12))).padEnd(12, "·");
   const chart = r.months.filter((_, i) => i % 3 === 0 || i === 11).map((m) => `${m.period.padEnd(3)} ${bar(m.revenue)} ${fmtNum(m.revenue, true)}\n    ${bar(m.cogs + m.operatingExpenses)} ${fmtNum(m.cogs + m.operatingExpenses, true)}`).join("\n");
   const missing = [...r.completeness.missing, ...a.extraMissing];
+  const m = moneySummary(r);
+  const M = MONEY_LABELS;
+  const money = (v: number | null) => (v === null ? "—" : `${fmtMoney(v, cur)}${v < 0 ? ` (${tr(M.loss, L)})` : ""}`);
   const lines = [
     `<b>${esc(project.name)}</b> — ${tr(UI.financialAnalysis, L)}`,
     "",
-    `💼 Startup investment: <b>${fmtMoney(r.startup.total, cur)}</b>`,
-    `💰 Revenue Y1: <b>${fmtMoney(r.year1.revenue, cur)}</b>`,
-    `📉 Gross margin: ${fmtPct(r.year1.grossMargin)}`,
-    `✅ Net profit Y1: <b>${fmtMoney(r.year1.netProfit, cur)}</b>`,
-    `⚖️ Break-even: ${fmtMoney(r.breakEven.revenuePerMonth, cur)} / month${r.breakEven.unitsPerDay !== null ? ` (${fmtNum(r.breakEven.unitsPerDay, false, 1)} / day)` : ""}`,
-    `⏱ Payback: ${r.payback.recovered ? `${fmtNum(r.payback.months!, false, 1)} months` : `not recovered in ${r.payback.horizonMonths} months`}`,
+    `💵 <b>${tr(M.totalNeeded, L)}: ${m.noStartupCosts && m.cashReserve === 0 ? "—" : fmtMoney(m.totalNeeded, cur)}</b>`,
+    `   • ${tr(M.startup, L)}: ${fmtMoney(m.startup, cur)}`,
+    ...(m.cashReserve > 0 ? [`   • ${tr(M.reserve, L)}: ${fmtMoney(m.cashReserve, cur)}`] : []),
+    "",
+    `✅ <b>${tr(M.monthlySteady, L)}: ${money(m.monthlyProfitSteady)}</b>`,
+    `   • ${tr(M.monthlyY1, L)}: ${money(m.monthlyProfitY1)}`,
+    `   • ${tr(M.yearY1, L)}: ${money(m.yearlyProfitY1)}`,
+    ...(m.yearlyProfitY2 !== null ? [`   • ${tr(M.yearY2, L)}: ${money(m.yearlyProfitY2)}`] : []),
+    `⏱ ${tr(M.payback, L)}: ${m.noStartupCosts ? "—" : m.paybackMonths === null ? tr(M.notRecovered, L) : `${fmtNum(m.paybackMonths, false, 1)} ${tr(M.months, L)}`}`,
+    ...(m.incomplete || m.beforeTax || m.noStartupCosts ? [`ℹ️ ${[m.noStartupCosts && tr(M.noStartup, L), m.incomplete && tr(M.incomplete, L), m.beforeTax && tr(M.beforeTax, L)].filter(Boolean).join(" ")}`] : []),
     ...(a.fundingGap ? [`⚠️ Funding gap: ${fmtMoney(a.fundingGap, cur)}`] : []),
     "",
     `<b>${tr(VERDICT_LABEL[v.verdict], L)}</b>`,

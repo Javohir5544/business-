@@ -6,7 +6,7 @@ import { after, before, describe, test } from "node:test";
 import assert from "node:assert/strict";
 import { db } from "../src/lib/server/db";
 import { hashPassword, verifyPassword } from "../src/lib/server/auth";
-import { answerQuestion, createProject, getOwnedProject, recalculate } from "../src/lib/server/projects";
+import { answerMany, answerQuestion, createProject, getOwnedProject, recalculate } from "../src/lib/server/projects";
 import { rateLimit } from "../src/lib/server/rate-limit";
 import { consumeToken, issueToken, linkTelegramToUser } from "../src/lib/telegram/link";
 import { handleUpdate } from "../src/lib/telegram/bot";
@@ -81,6 +81,36 @@ describe("database integration", () => {
     await recalculate(p);
     const res = await db.financialResult.findFirstOrThrow({ where: { projectId: p.id }, orderBy: { createdAt: "desc" } });
     assert.equal((res.result as { year1: { revenue: number } }).year1.revenue, 100 * 25_000 * 30 * 12);
+  });
+
+  test("one-form save: required fields are reported, valid form saves everything at once", async (t) => {
+    if (!up) return t.skip("database unavailable");
+    const u = await mkUser("form");
+    const p = await createProject(u.id, { locale: "uz", channel: "WEB" });
+    await assert.rejects(
+      answerMany(p, { business_name: "CAFE", category: "coffee_shop", country: "Uzbekistan" }, "WEB"),
+      (e: unknown) => e instanceof HttpError && e.status === 422 && "city" in ((e.details as { fields: Record<string, string> }).fields),
+    );
+    await answerMany(
+      p,
+      {
+        business_name: "  CAFE   ONE ", category: "coffee_shop", products_services: "coffee", country: "Uzbekistan", city: "Samarqand viloyati",
+        district: "Urgut", mahalla: "", currency: "UZS", investment_available: "200 mln", owns_property: false, rent_monthly: "8 mln",
+        daily_customers: "120", avg_check: "20000", operating_days: "30", variable_cost_pct: "35", salaries_monthly: "12 mln", tax_regime: "turnover",
+      },
+      "WEB",
+      p.version,
+    );
+    const fresh = await db.businessProject.findUniqueOrThrow({ where: { id: p.id } });
+    assert.equal(fresh.name, "CAFE ONE");
+    assert.equal(fresh.city, "Samarqand viloyati");
+    assert.equal(fresh.district, "Urgut");
+    assert.equal(fresh.version, p.version + 1);
+    const rent = await db.financialInput.findUnique({ where: { projectId_key: { projectId: p.id, key: "monthly.rent" } } });
+    assert.equal(Number(rent?.value), 8_000_000);
+    assert.equal(rent?.status, "USER_PROVIDED");
+    const mahalla = await db.businessInformation.findUnique({ where: { projectId_key: { projectId: p.id, key: "mahalla" } } });
+    assert.equal(mahalla?.skipped, true);
   });
 
   test("rate limiting: fixed window blocks after the limit", async (t) => {

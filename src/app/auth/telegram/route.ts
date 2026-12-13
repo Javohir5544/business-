@@ -11,5 +11,8 @@ export async function GET(req: NextRequest) {
   if (!t) return NextResponse.redirect(new URL("/login?error=link_expired", env.appUrl));
   await createSession(t.userId);
   await audit({ userId: t.userId, action: "auth.telegram_login", channel: "TELEGRAM" });
-  return NextResponse.redirect(new URL("/app", env.appUrl));
+  // Only same-site app paths: never an open redirect.
+  const next = req.nextUrl.searchParams.get("next") ?? "";
+  const safe = /^\/app(\/[\w\-/]*)?(\?[\w=&\-]*)?$/.test(next) && !next.includes("//") ? next : "/app";
+  return NextResponse.redirect(new URL(safe, env.appUrl));
 }

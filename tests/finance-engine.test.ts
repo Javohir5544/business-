@@ -202,3 +202,25 @@ test("scenarios: base equals the plain calculation; conservative is worse", () =
 test("calculation is deterministic", () => {
   assert.deepEqual(calculate(coffeeShop()), calculate(coffeeShop()));
 });
+
+test("money summary: total needed covers startup plus early losses; profit per month", async () => {
+  const { moneySummary } = await import("../src/lib/finance/summary");
+  const timeline = [-120, -130, -135, -130, -110, -80, -40, 0, 40, 80, 120, 160];
+  const r = {
+    startup: { total: 100, items: [] },
+    recoveryTimeline: timeline,
+    months: timeline.map((_, i) => ({ netProfit: i === 11 ? 40 : 1, profitBeforeTax: 50 })),
+    years: [{ netProfit: 240, profitBeforeTax: 300 }, { netProfit: 480, profitBeforeTax: 600 }],
+    year1: { netProfit: 240 },
+    payback: { recovered: true, months: 8, horizonMonths: 36 },
+    completeness: { complete: true, missing: [], revenueComputable: true },
+  } as unknown as Parameters<typeof moneySummary>[0];
+  const m = moneySummary(r);
+  assert.equal(m.startup, 100);
+  assert.equal(m.cashReserve, 35); // lowest cumulative operating cash: -135 + 100
+  assert.equal(m.totalNeeded, 135);
+  assert.equal(m.monthlyProfitSteady, 40);
+  assert.equal(m.monthlyProfitY1, 20);
+  assert.equal(m.yearlyProfitY2, 480);
+  assert.equal(m.paybackMonths, 8);
+});

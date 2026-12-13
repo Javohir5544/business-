@@ -2,14 +2,15 @@
 import { useState } from "react";
 import clsx from "clsx";
 import { Check, Download, ExternalLink, FileText, Loader2, Plus, Search, Sparkles } from "lucide-react";
-import { api } from "@/lib/client-api";
+import { api, ApiError } from "@/lib/client-api";
 import { STATUS_LABEL, UI, type L } from "@/lib/i18n";
 import { W } from "@/lib/web-i18n";
 import { X } from "@/lib/ws-i18n";
 import { SECTION_TITLES, VERDICT_LABEL } from "@/lib/report/labels";
 import { fmtMoney, fmtNum, fmtPct } from "@/lib/format";
+import { MONEY_LABELS, moneySummary } from "@/lib/finance/summary";
 import { Button, Card, CardHeader, Stat, inputCls } from "@/components/ui";
-import type { Question } from "@/lib/questionnaire/questions";
+import { CORE_QUESTIONS, REVENUE_QUESTIONS, questionsFor, type Question } from "@/lib/questionnaire/questions";
 import { useWS, Status, type WS } from "./workspace";
 import * as Ch from "./charts";
 
@@ -156,6 +157,7 @@ function V_overview() {
   ] as const;
   return (
     <div className="space-y-5">
+      <MoneyCard />
       <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
         <Stat label={t(X.investment)} value={fmtMoney(r.startup.total, cur)} hint={data.analysis.fundingGap ? `${t(X.fundingGap)}: ${fmtNum(data.analysis.fundingGap)}` : undefined} tone={data.analysis.fundingGap ? "warn" : undefined} />
         <Stat label={t(X.revenueY1)} value={fmtMoney(r.year1.revenue, cur)} hint={`${t(X.grossMargin)} ${fmtPct(r.year1.grossMargin)}`} />
@@ -198,6 +200,44 @@ function V_overview() {
     </div>
   );
 }
+/** The two answers the owner wants first: money needed, and profit left. */
+function MoneyCard() {
+  const { data, t } = useWS();
+  const m = moneySummary(data.analysis.result);
+  const cur = data.project.currency;
+  const M = MONEY_LABELS;
+  const profit = (v: number | null) =>
+    v === null ? "—" : <span className={v >= 0 ? "text-pos" : "text-neg"}>{fmtMoney(v, cur)}{v < 0 ? ` (${t(M.loss)})` : ""}</span>;
+  return (
+    <Card className="p-5 sm:p-6">
+      <div className="text-[11px] font-semibold uppercase tracking-wider text-muted">{t(M.title)}</div>
+      <div className="mt-3 grid gap-5 md:grid-cols-2">
+        <div>
+          <div className="text-[13px] text-ink-2">{t(M.totalNeeded)}</div>
+          <div className="num mt-1 text-3xl font-bold">{m.noStartupCosts && m.cashReserve === 0 ? "—" : fmtMoney(m.totalNeeded, cur)}</div>
+          <div className="mt-2 space-y-0.5 text-[12.5px] text-muted">
+            <div>{t(M.startup)}: <span className="num">{fmtMoney(m.startup, cur)}</span></div>
+            {m.cashReserve > 0 && <div>{t(M.reserve)}: <span className="num">{fmtMoney(m.cashReserve, cur)}</span></div>}
+          </div>
+        </div>
+        <div>
+          <div className="text-[13px] text-ink-2">{t(M.monthlySteady)}</div>
+          <div className="num mt-1 text-3xl font-bold">{profit(m.monthlyProfitSteady)}</div>
+          <div className="mt-2 space-y-0.5 text-[12.5px] text-muted">
+            <div>{t(M.monthlyY1)}: <span className="num">{profit(m.monthlyProfitY1)}</span></div>
+            <div>{t(M.yearY1)}: <span className="num">{profit(m.yearlyProfitY1)}</span></div>
+            {m.yearlyProfitY2 !== null && <div>{t(M.yearY2)}: <span className="num">{profit(m.yearlyProfitY2)}</span></div>}
+            <div>{t(M.payback)}: <span className="num">{m.noStartupCosts ? "—" : m.paybackMonths === null ? t(M.notRecovered) : `${fmtNum(m.paybackMonths, false, 1)} ${t(M.months)}`}</span></div>
+          </div>
+        </div>
+      </div>
+      {(m.beforeTax || m.incomplete || m.noStartupCosts) && (
+        <p className="mt-4 rounded-lg bg-bg-2 px-3 py-2 text-[12.5px] text-warn">{[m.noStartupCosts && t(M.noStartup), m.incomplete && t(M.incomplete), m.beforeTax && t(M.beforeTax)].filter(Boolean).join(" ")}</p>
+      )}
+    </Card>
+  );
+}
+
 const SECTIONS_LABEL = {
   info: { uz: "Biznes ma’lumotlari", ru: "Информация", en: "Business information" },
   market: { uz: "Bozor tadqiqoti", ru: "Исследование рынка", en: "Market research" },
@@ -206,119 +246,148 @@ const SECTIONS_LABEL = {
   scen: { uz: "Ssenariylar", ru: "Сценарии", en: "Scenarios" },
 } satisfies Record<string, L>;
 
-// ───────────────────────── 2. business information (wizard) ─────────────────────────
+// ───────────────────────── 2. business information (one form) ─────────────────────────
 
-function QuestionForm({ q, onDone }: { q: Question; onDone?: () => void }) {
-  const { data, mutate, busy, t } = useWS();
-  const [v, setV] = useState("");
-  const send = (body: Record<string, unknown>) =>
-    mutate((version) => api(`/api/projects/${data.project.id}/answers`, { body: { key: q.key, version, ...body } })).then((ok) => {
-      if (ok) {
-        setV("");
-        onDone?.();
-      }
-    });
+const STATIC_KEYS = new Set([...CORE_QUESTIONS, ...Object.values(REVENUE_QUESTIONS).flat()].map((q) => q.key));
+const FORM_SECTIONS: Record<Question["section"], L> = {
+  business: { uz: "Biznes", ru: "Бизнес", en: "Business" },
+  location: { uz: "Joylashuv", ru: "Местоположение", en: "Location" },
+  revenue: { uz: "Daromad", ru: "Выручка", en: "Revenue" },
+  startup: { uz: "Ochilish xarajatlari", ru: "Затраты на открытие", en: "Opening costs" },
+  monthly: { uz: "Oylik xarajatlar", ru: "Ежемесячные расходы", en: "Monthly costs" },
+  finance: { uz: "Moliya", ru: "Финансы", en: "Finance" },
+  profile: { uz: "Siz haqingizda", ru: "О вас", en: "About you" },
+};
+const F = {
+  required: { uz: "Iltimos, to‘ldiring", ru: "Пожалуйста, заполните", en: "Please fill this in" },
+  invalid: { uz: "Noto‘g‘ri qiymat", ru: "Неверное значение", en: "Invalid value" },
+  choose: { uz: "— tanlang —", ru: "— выберите —", en: "— choose —" },
+  save: { uz: "Saqlash va hisoblash", ru: "Сохранить и рассчитать", en: "Save and calculate" },
+  legend: { uz: "belgisi bor maydonlar majburiy. Qolganlarini bilsangiz to‘ldiring.", ru: "— обязательные поля. Остальные заполните, если знаете.", en: "marks required fields. Fill in the rest if you know them." },
+  missing: { uz: "Majburiy maydonlar to‘ldirilmagan", ru: "Не заполнены обязательные поля", en: "Required fields are empty" },
+  saved: { uz: "Saqlandi, hisob yangilandi.", ru: "Сохранено, расчёт обновлён.", en: "Saved, the plan is recalculated." },
+} satisfies Record<string, L>;
+
+type Draft = Record<string, string | boolean>;
+const toAnswers = (d: Draft) => Object.fromEntries(Object.entries(d).filter(([, v]) => v !== ""));
+
+function Field({ q, value, set, error, cur }: { q: Question; value: string | boolean | undefined; set: (v: string | boolean) => void; error?: string; cur: string }) {
+  const { t } = useWS();
+  const num = ["money", "number", "percent"].includes(q.type);
   return (
-    <div>
-      <h3 className="text-xl font-semibold leading-snug">{t(q.prompt)}</h3>
-      {q.hint && <p className="mt-2 rounded-lg bg-accent-soft px-3 py-2 text-[13px] text-accent">{t(q.hint)}</p>}
-      {q.required && q.why && <p className="mt-2 text-[12.5px] text-muted">{t(q.why)}</p>}
-      <div className="mt-5">
-        {q.type === "choice" || q.type === "yesno" ? (
-          <div className="flex flex-wrap gap-2">
-            {(q.type === "yesno" ? [{ value: true, label: UI.yes }, { value: false, label: UI.no }] : (q.options ?? []).map((o) => ({ value: o.value as unknown, label: o.label }))).map((o) => (
-              <Button key={String(o.value)} variant="outline" disabled={busy} onClick={() => send({ value: o.value })}>
-                {t(o.label)}
+    <div id={`f-${q.key}`} className="scroll-mt-24">
+      <label className="block text-[13.5px] font-medium">
+        {t(q.prompt)}
+        {q.required && <span className="ml-0.5 text-neg">*</span>}
+      </label>
+      {q.hint && <p className="mt-0.5 text-[12px] text-muted">{t(q.hint)}</p>}
+      <div className="mt-1.5">
+        {q.type === "yesno" ? (
+          <div className="flex gap-2">
+            {[true, false].map((b) => (
+              <Button key={String(b)} type="button" size="sm" variant={value === b ? "primary" : "outline"} onClick={() => set(b)}>
+                {t(b ? UI.yes : UI.no)}
               </Button>
             ))}
           </div>
+        ) : q.type === "choice" ? (
+          <select value={typeof value === "string" ? value : ""} onChange={(e) => set(e.target.value)} className={clsx(inputCls, error && "border-neg")}>
+            <option value="">{t(F.choose)}</option>
+            {(q.options ?? []).map((o) => <option key={o.value} value={o.value}>{t(o.label)}</option>)}
+          </select>
         ) : (
-          <form
-            className="flex flex-col gap-2 sm:flex-row"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (v.trim()) send({ value: v });
-            }}
-          >
+          <div className="relative">
             <input
-              autoFocus
-              value={v}
-              onChange={(e) => setV(e.target.value)}
+              type={q.type === "date" ? "month" : "text"}
+              value={typeof value === "string" ? value : ""}
+              onChange={(e) => set(e.target.value)}
               list={q.options ? `opts-${q.key}` : undefined}
-              inputMode={["money", "number", "percent"].includes(q.type) ? "decimal" : undefined}
-              placeholder={q.type === "money" ? `0 ${data.project.currency}` : q.type === "percent" ? "%" : q.type === "date" ? "2027-03" : ""}
-              className={clsx(inputCls, ["money", "number", "percent"].includes(q.type) && "num")}
+              inputMode={num ? "decimal" : undefined}
+              className={clsx(inputCls, num && "num pr-16", error && "border-neg")}
             />
+            {num && <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-[12px] text-muted">{q.type === "money" ? cur : q.type === "percent" ? "%" : q.input?.unit ?? ""}</span>}
             {q.options && (
               <datalist id={`opts-${q.key}`}>
                 {q.options.map((o) => <option key={o.value} value={o.value} />)}
               </datalist>
             )}
-            <Button type="submit" size="lg" disabled={busy || !v.trim()}>{t(W.next)}</Button>
-          </form>
+          </div>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          {q.allowZero && ["money", "number", "percent"].includes(q.type) && <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ zero: true })}>{t(X.zero)}</Button>}
-          {!q.required && <Button variant="ghost" size="sm" disabled={busy} onClick={() => send({ skip: true })}>{t(X.skip)} →</Button>}
-        </div>
       </div>
+      {error && <p className="mt-1 text-[12px] font-medium text-neg">{error}</p>}
     </div>
   );
 }
 
 function V_info() {
-  const { data, t } = useWS();
-  const { next, progress, questions, answers } = data.questionnaire;
-  const [editing, setEditing] = useState<string | null>(null);
-  const display = (q: Question, a: unknown) => {
-    if (a === null) return <Status s="UNKNOWN" />;
-    if (typeof a === "boolean") return t(a ? UI.yes : UI.no);
-    if (q.type === "choice") return t(q.options?.find((o) => o.value === a)?.label ?? { uz: String(a), ru: String(a), en: String(a) });
-    if (typeof a === "number") return <span className="num">{fmtNum(a)}{q.type === "percent" ? "%" : q.type === "money" ? ` ${data.project.currency}` : ""}</span>;
-    return String(a);
+  const { data, t, reload, goto } = useWS();
+  const { answers } = data.questionnaire;
+  const adaptive = data.questionnaire.questions.filter((q) => !STATIC_KEYS.has(q.key));
+  const [draft, setDraft] = useState<Draft>(() =>
+    Object.fromEntries(Object.entries(answers).map(([k, v]) => [k, v === null || v === undefined ? "" : typeof v === "boolean" ? v : String(v)])),
+  );
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const visible = questionsFor(toAnswers(draft), adaptive);
+  const cur = typeof draft.currency === "string" && draft.currency ? draft.currency : data.project.currency;
+  const set = (k: string) => (v: string | boolean) => {
+    setDraft((d) => ({ ...d, [k]: v }));
+    setErrors((e) => (e[k] ? Object.fromEntries(Object.entries(e).filter(([x]) => x !== k)) : e));
   };
-  const editQ = questions.find((q) => q.key === editing);
+  const showErrors = (fields: Record<string, string>) => {
+    setErrors(Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, t(v === "invalid" ? F.invalid : F.required)])));
+    setMsg({ ok: false, text: t(F.missing) });
+    const first = visible.find((q) => q.key in fields);
+    if (first) document.getElementById(`f-${first.key}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setMsg(null);
+    const missing = Object.fromEntries(visible.filter((q) => q.required && (draft[q.key] === undefined || draft[q.key] === "")).map((q) => [q.key, "required"]));
+    if (Object.keys(missing).length) return showErrors(missing);
+    setSaving(true);
+    try {
+      const values = Object.fromEntries(visible.filter((q) => q.key in draft).map((q) => [q.key, draft[q.key] === "" ? null : draft[q.key]]));
+      await api(`/api/projects/${data.project.id}/answers/bulk`, { body: { values, version: data.project.version } });
+      setErrors({});
+      await reload();
+      setMsg({ ok: true, text: t(F.saved) });
+      goto("overview");
+    } catch (err) {
+      const fields = err instanceof ApiError ? (err.details as { fields?: Record<string, string> } | undefined)?.fields : undefined;
+      if (fields) showErrors(fields);
+      else {
+        if (err instanceof ApiError && err.status === 409) await reload();
+        setMsg({ ok: false, text: err instanceof ApiError && err.status === 409 ? t(W.conflict) : err instanceof ApiError ? err.code : "error" });
+      }
+    } finally {
+      setSaving(false);
+    }
+  };
+  const sections = (Object.keys(FORM_SECTIONS) as Question["section"][]).map((s) => [s, visible.filter((q) => q.section === s)] as const).filter(([, qs]) => qs.length);
   return (
-    <div className="space-y-5">
-      <Card className="overflow-hidden">
-        <div className="h-1.5 bg-bg-2">
-          <div className="h-full bg-brand transition-all" style={{ width: `${progress.total}%` }} />
-        </div>
-        <div className="p-6 sm:p-8">
-          <div className="mb-4 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted">
-            {Object.entries(progress.bySection).map(([k, v]) => (
-              <span key={k} className={v === 100 ? "text-pos" : ""}>{k} {v}%</span>
+    <form onSubmit={submit} noValidate className="space-y-5">
+      <p className="text-[13px] text-muted">
+        <span className="font-semibold text-neg">*</span> {t(F.legend)}
+      </p>
+      {sections.map(([s, qs]) => (
+        <Card key={s} className="p-5 sm:p-6">
+          <h3 className="mb-4 text-[15px] font-semibold">{t(FORM_SECTIONS[s])}</h3>
+          <div className="grid gap-x-6 gap-y-5 md:grid-cols-2">
+            {qs.map((q) => (
+              <Field key={q.key + (q.options?.length ?? "")} q={q} value={draft[q.key]} set={set(q.key)} error={errors[q.key]} cur={cur} />
             ))}
           </div>
-          {editQ ? (
-            <>
-              <QuestionForm q={editQ} onDone={() => setEditing(null)} />
-              <Button variant="ghost" size="sm" className="mt-2" onClick={() => setEditing(null)}>{t(W.cancel)}</Button>
-            </>
-          ) : next ? (
-            <QuestionForm key={next.key} q={next} />
-          ) : (
-            <div className="flex items-center gap-3 text-pos">
-              <Check className="size-5" /> {t(X.allDone)}
-            </div>
-          )}
-        </div>
-      </Card>
-      <Card>
-        <CardHeader title={`${t(X.answered)} · ${progress.answered}/${progress.count}`} />
-        <ul className="divide-y divide-line">
-          {questions.filter((q) => q.key in answers).map((q) => (
-            <li key={q.key} className="flex items-center justify-between gap-4 px-5 py-2.5 text-sm">
-              <span className="text-ink-2">{t(q.prompt)}</span>
-              <span className="flex shrink-0 items-center gap-3">
-                <span className="max-w-[260px] truncate text-right font-medium">{display(q, answers[q.key])}</span>
-                <button onClick={() => setEditing(q.key)} className="text-[12px] text-info hover:underline">{t(X.edit)}</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </Card>
-    </div>
+        </Card>
+      ))}
+      <div className="sticky bottom-0 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-xl border border-line bg-bg/95 p-3 backdrop-blur">
+        <Button type="submit" size="lg" disabled={saving}>
+          {saving && <Loader2 className="size-4 animate-spin" />} {t(F.save)}
+        </Button>
+        {msg && <span className={clsx("text-sm font-medium", msg.ok ? "text-pos" : "text-neg")}>{msg.text}</span>}
+      </div>
+    </form>
   );
 }
 

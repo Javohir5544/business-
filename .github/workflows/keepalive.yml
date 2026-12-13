@@ -1,0 +1,18 @@
+# Render's free web service sleeps after 15 minutes without traffic, and the
+# first request then waits ~1 minute. A ping every 10 minutes keeps it awake
+# (one always-on free service fits in Render's 750 free hours per month).
+name: keep-alive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions: {}
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Ping health endpoint
+        env:
+          URL: ${{ vars.APP_URL || 'https://ai-business-planner-xrwp.onrender.com' }}
+        run: curl -fsS -m 90 --retry 2 "$URL/api/health" -o /dev/null -w "%{http_code} %{time_total}s\n"

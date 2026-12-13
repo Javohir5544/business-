@@ -141,6 +141,76 @@ export async function answerQuestion(project: BusinessProject, key: string, acti
   return { next: nextQuestion(fresh, adaptive), progress: progress(fresh, adaptive) };
 }
 
+/**
+ * Saves the whole questionnaire form in one transaction (a few queries,
+ * not one round trip per question). `values` holds the raw form values;
+ * an empty value means "not answered". Required questions that end up
+ * empty, and invalid values, come back as field errors and nothing is saved.
+ */
+export async function answerMany(project: BusinessProject, values: Record<string, unknown>, channel: Channel, expectedVersion?: number) {
+  const [answers, adaptive] = await Promise.all([loadAnswers(project.id), loadAdaptiveQuestions(project.id)]);
+  const empty = (v: unknown) => v === undefined || v === null || (typeof v === "string" && v.trim() === "");
+
+  // Validate in order so conditional questions see the answers before them.
+  const merged: Answers = { ...answers };
+  const errors: Record<string, "required" | "invalid"> = {};
+  const toSave: { q: Question; value: unknown; skipped: boolean }[] = [];
+  for (let pass = 0; pass < 3; pass++) {
+    // Conditions depend on earlier answers; a few passes settle the visible set.
+    for (const q of questionsFor(merged, adaptive)) {
+      if (!(q.key in values)) continue;
+      const raw = values[q.key];
+      if (empty(raw)) merged[q.key] = null;
+      else {
+        const v = validateAnswer(q, raw);
+        if (v.ok) merged[q.key] = q.key === "business_name" && typeof v.value === "string" ? v.value.trim().replace(/\s+/g, " ") : v.value;
+      }
+    }
+  }
+  for (const q of questionsFor(merged, adaptive)) {
+    const submitted = q.key in values;
+    const raw = values[q.key];
+    if (submitted && !empty(raw) && !validateAnswer(q, raw).ok) errors[q.key] = "invalid";
+    else if (q.required && (merged[q.key] === null || merged[q.key] === undefined)) errors[q.key] = "required";
+    else if (submitted) toSave.push({ q, value: merged[q.key] ?? null, skipped: merged[q.key] === null || merged[q.key] === undefined });
+  }
+  if (Object.keys(errors).length) throw new HttpError(422, "invalid_answers", undefined, { fields: errors });
+
+  const keys = toSave.map((x) => x.q.key);
+  const numbers = toSave.filter((x) => x.q.input && typeof x.value === "number");
+  const cleared = toSave.filter((x) => x.q.input && typeof x.value !== "number");
+  const projectData: Record<string, unknown> = {};
+  for (const x of toSave) {
+    const field = PROJECT_FIELDS[x.q.key];
+    if (field && typeof x.value === "string") projectData[field] = x.value;
+  }
+
+  await db.$transaction(async (tx) => {
+    await tx.businessInformation.deleteMany({ where: { projectId: project.id, key: { in: keys } } });
+    await tx.businessInformation.createMany({
+      data: toSave.map((x) => ({ projectId: project.id, key: x.q.key, value: (x.value ?? Prisma.JsonNull) as Prisma.InputJsonValue, skipped: x.skipped, channel })),
+    });
+    if (numbers.length) {
+      await tx.financialInput.deleteMany({ where: { projectId: project.id, key: { in: numbers.map((x) => x.q.input!.key) } } });
+      await tx.financialInput.createMany({
+        data: numbers.map((x) => ({ projectId: project.id, key: x.q.input!.key, label: x.q.input!.label, group: x.q.input!.group, unit: x.q.input!.unit, value: x.value as number, status: "USER_PROVIDED" as DataStatus })),
+      });
+    }
+    if (cleared.length) {
+      // Clearing removes an earlier user answer, but never evidence attached by research.
+      const k = cleared.map((x) => x.q.input!.key);
+      await tx.financialInput.updateMany({ where: { projectId: project.id, key: { in: k }, status: { in: ["USER_PROVIDED", "UNKNOWN"] } }, data: { value: null, status: "UNKNOWN" } });
+      await tx.financialInput.createMany({
+        data: cleared.map((x) => ({ projectId: project.id, key: x.q.input!.key, label: x.q.input!.label, group: x.q.input!.group, unit: x.q.input!.unit, value: null, status: "UNKNOWN" as DataStatus })),
+        skipDuplicates: true,
+      });
+    }
+    await bumpVersion(tx, project.id, expectedVersion, projectData as Prisma.BusinessProjectUpdateManyMutationInput);
+  });
+
+  return { saved: keys.length, next: nextQuestion(merged, adaptive), progress: progress(merged, adaptive), categoryDescriptionChanged: keys.includes("category_description") };
+}
+
 // ───────────────────────── direct input editing (workspace) ─────────────────────────
 
 export async function setInput(
