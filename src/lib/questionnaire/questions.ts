@@ -4,6 +4,7 @@
  * straight into the deterministic engine without any LLM in between.
  */
 import type { L } from "../i18n";
+import { isUzbekistan, UZ_REGIONS } from "./uz-locations";
 
 export type QType = "text" | "number" | "money" | "percent" | "choice" | "yesno" | "date";
 
@@ -121,20 +122,61 @@ export const CORE_QUESTIONS: Question[] = [
     options: [{ value: "Uzbekistan", label: { uz: "O‘zbekiston", ru: "Узбекистан", en: "Uzbekistan" } }],
     why: { uz: "Soliq, narx va qonunchilik davlatga bog‘liq.", ru: "Налоги, цены и законы зависят от страны.", en: "Taxes, prices and regulation depend on the country." },
   },
+  // Uzbekistan: region → district/city → mahalla, village or street. Rent
+  // research is run for exactly this place.
+  {
+    key: "city",
+    type: "choice",
+    section: "location",
+    required: true,
+    when: (a) => isUzbekistan(a.country),
+    prompt: { uz: "Qaysi viloyatda?", ru: "В какой области?", en: "Which region?" },
+    options: UZ_REGIONS.map((r) => ({ value: r.value, label: r.label })),
+    why: { uz: "Ijara narxi va raqobat viloyatga bog‘liq.", ru: "Аренда и конкуренты зависят от региона.", en: "Rent and competition depend on the region." },
+  },
+  ...UZ_REGIONS.map(
+    (r): Question => ({
+      key: "district",
+      type: "text",
+      section: "location",
+      required: true,
+      when: (a) => isUzbekistan(a.country) && a.city === r.value,
+      prompt: { uz: "Qaysi tuman yoki shahar?", ru: "Какой район или город?", en: "Which district or city?" },
+      hint: { uz: "Ro‘yxatdan tanlang yoki o‘zingiz yozing.", ru: "Выберите из списка или напишите сами.", en: "Pick from the list or type it." },
+      options: r.districts.map((d) => ({ value: d, label: { uz: d, ru: d, en: d } })),
+      why: { uz: "Ijara narxlari tuman bo‘yicha qidiriladi.", ru: "Цены аренды ищутся по району.", en: "Rent prices are researched for the district." },
+    }),
+  ),
+  {
+    key: "mahalla",
+    type: "text",
+    section: "location",
+    when: (a) => isUzbekistan(a.country),
+    prompt: {
+      uz: "Mahalla, qishloq yoki ko‘cha nomi?",
+      ru: "Махалля, кишлак или улица?",
+      en: "Mahalla, village or street?",
+    },
+    hint: {
+      uz: "Masalan: “Qatortol mahallasi” yoki “Navoiy ko‘chasi”. Ijara narxi shu joy bo‘yicha qidiriladi.",
+      ru: "Например: «махалля Катартал» или «улица Навои». Цены аренды ищутся для этого места.",
+      en: "For example “Qatortol mahalla” or “Navoi street”. Rent prices are researched for this place.",
+    },
+  },
+  // Other countries: free text.
   {
     key: "city",
     type: "text",
     section: "location",
     required: true,
     prompt: { uz: "Qaysi shahar?", ru: "Какой город?", en: "Which city?" },
-    options: [{ value: "Tashkent", label: { uz: "Toshkent", ru: "Ташкент", en: "Tashkent" } }],
     why: { uz: "Ijara va raqobat tahlili shaharga bog‘liq.", ru: "Аренда и конкуренты зависят от города.", en: "Rent and competition research is city-specific." },
   },
   {
     key: "district",
     type: "text",
     section: "location",
-    prompt: { uz: "Tuman yoki mahalla?", ru: "Район?", en: "District?" },
+    prompt: { uz: "Tuman?", ru: "Район?", en: "District?" },
   },
   {
     key: "currency",
@@ -420,10 +462,12 @@ export function revenueModelFor(category: unknown): RevenueModelId {
 /** Full ordered question list for the current answers (category decides revenue block). */
 export function questionsFor(answers: Answers, adaptive: Question[] = []): Question[] {
   const model = revenueModelFor(answers.category);
-  const all = [...CORE_QUESTIONS.slice(0, 7), ...REVENUE_QUESTIONS[model], ...adaptive, ...CORE_QUESTIONS.slice(7)];
-  // A revenue question key may appear twice (operating_days); keep the first.
+  const split = CORE_QUESTIONS.findIndex((q) => q.key === "currency");
+  const all = [...CORE_QUESTIONS.slice(0, split), ...REVENUE_QUESTIONS[model], ...adaptive, ...CORE_QUESTIONS.slice(split)];
+  // Several variants may share a key (city/district per country and region,
+  // operating_days); keep the first one whose condition holds.
   const seen = new Set<string>();
-  return all.filter((q) => (seen.has(q.key) ? false : (seen.add(q.key), true))).filter((q) => !q.when || q.when(answers));
+  return all.filter((q) => !q.when || q.when(answers)).filter((q) => (seen.has(q.key) ? false : (seen.add(q.key), true)));
 }
 
 export function nextQuestion(answers: Answers, adaptive: Question[] = []): Question | null {

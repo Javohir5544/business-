@@ -67,3 +67,27 @@ test("progress reaches 100% only when every applicable question is answered or s
   assert.equal(nextQuestion(answers), null);
   assert.equal(progress(answers).total, 100);
 });
+
+test("Uzbekistan: region → district of that region → mahalla; other countries get free text", async () => {
+  const { UZ_REGIONS } = await import("../src/lib/questionnaire/uz-locations");
+  assert.equal(UZ_REGIONS.length, 14); // 12 regions + Karakalpakstan + Tashkent city
+  const base = { business_name: "X", category: "coffee_shop", products_services: "coffee" };
+  for (const country of ["Uzbekistan", "O‘zbekiston", "Узбекистан"]) {
+    const region = nextQuestion({ ...base, country })!;
+    assert.equal(region.key, "city");
+    assert.equal(region.type, "choice");
+    assert.equal(region.options!.length, 14);
+  }
+  const district = nextQuestion({ ...base, country: "Uzbekistan", city: "Samarqand viloyati" })!;
+  assert.equal(district.key, "district");
+  assert.ok(district.required);
+  assert.ok(district.options!.some((o) => o.value === "Urgut"));
+  assert.ok(!district.options!.some((o) => o.value === "Chilonzor"));
+  assert.deepEqual(validateAnswer(district, "Yangi qishloq"), { ok: true, value: "Yangi qishloq" }); // not in list: still accepted
+  assert.equal(nextQuestion({ ...base, country: "Uzbekistan", city: "Samarqand viloyati", district: "Urgut" })!.key, "mahalla");
+
+  const abroad = nextQuestion({ ...base, country: "Kazakhstan" })!;
+  assert.equal(abroad.key, "city");
+  assert.equal(abroad.type, "text");
+  assert.ok(!questionsFor({ ...base, country: "Kazakhstan" }).some((x) => x.key === "mahalla"));
+});

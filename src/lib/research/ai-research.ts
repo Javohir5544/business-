@@ -17,6 +17,8 @@ export interface ResearchContext {
   country: string;
   city: string;
   district?: string | null;
+  /** Mahalla, village or street (Uzbekistan). */
+  mahalla?: string | null;
   preferredArea?: string | null;
   areaSqm?: number | null;
   currency: string;
@@ -127,7 +129,7 @@ Finish with a single \`\`\`json code block and nothing after it, matching exactl
 Use empty arrays for sections that do not apply. Use inputKey only from this list when the finding directly gives that plan input, otherwise null: ${RESEARCHABLE_KEYS.join(", ")}.`;
 
 function topicPrompt(topic: ResearchTopic, c: ResearchContext): string {
-  const where = [c.district, c.city, c.country].filter(Boolean).join(", ");
+  const where = [c.mahalla, c.district, c.city, c.country].filter(Boolean).join(", ");
   const biz = `Business: "${c.businessName}", category: ${c.category}${c.description ? ` (${c.description})` : ""}${c.products ? `, products/services: ${c.products}` : ""}. Location: ${where}. Plan currency: ${c.currency}.`;
   const lang = `Write summary, notes, indicators, mitigation and legal requirement texts in ${LANG[c.locale]}.`;
   switch (topic) {
@@ -136,7 +138,7 @@ function topicPrompt(topic: ResearchTopic, c: ResearchContext): string {
 Research the local market: demand drivers, market size indicators, customer demographics of the city, seasonality, published price levels of comparable products/services, and real competitors operating in ${c.city} (name, address/area, published prices, source page). Report 3–10 competitors only if you find real pages for them. Add market-specific risks (competition, demand, seasonality) with sources. ${lang}`;
     case "rental":
       return `${biz}
-Find CURRENT commercial rental listings suitable for this business in ${c.preferredArea || c.district || c.city}, ${c.country}${c.areaSqm ? `, ideally around ${c.areaSqm} m²` : ""}. Use real listing sites (for Uzbekistan e.g. olx.uz, uybor.uz and similar). For each listing give title, district, area m², monthly price, currency, listing date (if shown) and the listing URL. Report up to 10 listings; never invent one. In findings, include any official or published average commercial rent per m² for the city if a source publishes it. ${lang}`;
+Find CURRENT commercial rental listings suitable for this business in ${[c.preferredArea, c.mahalla, c.district, c.city].filter(Boolean).join(", ")}, ${c.country}${c.areaSqm ? `, ideally around ${c.areaSqm} m²` : ""}. Prefer listings in that exact mahalla/street, then elsewhere in the same district, and only then in the same region; never use listings from another region. Use real listing sites (for Uzbekistan e.g. olx.uz, uybor.uz and similar). For each listing give title, district, area m², monthly price, currency, listing date (if shown) and the listing URL. Report up to 10 listings; never invent one. In findings, include any official or published average commercial rent per m² for the city if a source publishes it. ${lang}`;
     case "costs":
       return `${biz}
 Research real operating cost evidence in ${c.city}, ${c.country}: published salary levels for the key roles of this business, prices of the main equipment (real shop/listing pages), supplier/wholesale prices of main inputs, utility tariffs for businesses (electricity, gas, water — official tariff pages), and typical internet plans for businesses. One finding per data point with its source. ${lang}`;
@@ -335,7 +337,7 @@ export function seedUrls(topic: ResearchTopic, ctx: ResearchContext): string[] {
     case "market":
       return ["https://stat.uz/en/", "https://stat.uz/en/official-statistics/", "https://cbu.uz/en/", olx(what)];
     case "rental":
-      return ["https://www.olx.uz/nedvizhimost/kommercheskie-pomeshcheniya/arenda/", olx(`аренда помещения ${ctx.city}`), "https://uybor.uz/", "https://stat.uz/en/"];
+      return ["https://www.olx.uz/nedvizhimost/kommercheskie-pomeshcheniya/arenda/", olx(`аренда помещения ${(ctx.district ?? ctx.city).replace(/ (sh\.|tumani)$/, "")}`), olx(`аренда ${(ctx.district ?? ctx.city).replace(/ (sh\.|tumani)$/, "")} ${ctx.mahalla ?? ""}`), "https://uybor.uz/", "https://stat.uz/en/"];
     case "costs":
       return [`https://hh.uz/search/vacancy?text=${q(what)}`, olx(`${what} оборудование`), "https://stat.uz/en/", "https://cbu.uz/en/"];
     case "legal":

@@ -96,6 +96,7 @@ export async function runResearch(projectId: string, topic: AnyTopic) {
       country: project.country,
       city: project.city,
       district: project.district,
+      mahalla: typeof answers.mahalla === "string" ? answers.mahalla : null,
       preferredArea: typeof answers.preferred_area === "string" ? answers.preferred_area : null,
       areaSqm: inputs["location.area_sqm"]?.value ?? null,
       currency: project.currency,

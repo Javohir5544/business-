@@ -283,12 +283,11 @@ function projectCard(chatId: number, p: BusinessProject, L: Locale) {
 
 function questionKeyboard(q: Question, L: Locale): Keyboard {
   const rows: Keyboard = [];
-  if (q.type === "choice" && q.options) {
-    for (let i = 0; i < q.options.length; i += 2) rows.push(q.options.slice(i, i + 2).map((o) => ({ text: tr(o.label, L), callback_data: `a:${o.value}` })));
-  } else if (q.type === "yesno") {
+  if (q.type === "yesno") {
     rows.push([{ text: tr(UI.yes, L), callback_data: "a:__yes" }, { text: tr(UI.no, L), callback_data: "a:__no" }]);
   } else if (q.options) {
-    rows.push(q.options.map((o) => ({ text: tr(o.label, L), callback_data: `a:${o.value}` })));
+    // Two buttons per row; long lists (regions, districts) stay readable.
+    for (let i = 0; i < q.options.length; i += 2) rows.push(q.options.slice(i, i + 2).map((o) => ({ text: tr(o.label, L), callback_data: `a:${o.value}` })));
   }
   const tail = [];
   if (q.allowZero && (q.type === "money" || q.type === "number" || q.type === "percent")) tail.push({ text: tr(UI.notApplicable, L), callback_data: "a:__zero" });
