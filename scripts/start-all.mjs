@@ -6,7 +6,32 @@ import { spawn, spawnSync } from "node:child_process";
 
 const log = (msg, extra = {}) => console.log(JSON.stringify({ t: new Date().toISOString(), level: "info", msg, ...extra }));
 
-const mig = spawnSync("npx", ["prisma", "migrate", "deploy"], { stdio: "inherit", shell: process.platform === "win32" });
+/**
+ * Migrations need a direct (non-pooled) connection. If DIRECT_DATABASE_URL is
+ * missing or is a Neon pooled URL, derive the direct one: drop "-pooler" from
+ * the host and the PgBouncer-only parameters.
+ */
+function directUrl(raw) {
+  if (!raw) return raw;
+  let u;
+  try {
+    u = new URL(raw);
+  } catch {
+    return raw;
+  }
+  if (!u.hostname.includes("-pooler.")) return raw;
+  u.hostname = u.hostname.replace("-pooler.", ".");
+  for (const p of ["pgbouncer", "connection_limit", "channel_binding"]) u.searchParams.delete(p);
+  return u.toString();
+}
+
+const direct = directUrl(process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL);
+if (direct !== process.env.DIRECT_DATABASE_URL) log("direct_url_derived", { from: process.env.DIRECT_DATABASE_URL ? "pooled DIRECT_DATABASE_URL" : "DATABASE_URL" });
+const mig = spawnSync("npx", ["prisma", "migrate", "deploy"], {
+  stdio: "inherit",
+  shell: process.platform === "win32",
+  env: { ...process.env, DIRECT_DATABASE_URL: direct },
+});
 if (mig.status !== 0) {
   log("migrate_failed", { status: mig.status });
   process.exit(1);
