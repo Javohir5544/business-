@@ -1,0 +1,61 @@
+{
+  "name": "ai-business-planner",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "worker": "tsx --conditions=react-server src/worker/index.ts",
+    "start:all": "node scripts/start-all.mjs",
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --env-file-if-exists=.env --conditions=react-server --test --test-concurrency=1 tests/*.test.ts",
+    "test:e2e": "node scripts/e2e.mjs",
+    "db:start": "node scripts/db.mjs start",
+    "db:stop": "node scripts/db.mjs stop",
+    "db:status": "node scripts/db.mjs status",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "telegram:set-webhook": "tsx --conditions=react-server scripts/set-webhook.ts",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@google/genai": "^3.9.0",
+    "@prisma/client": "^6.19.3",
+    "bcryptjs": "^3.0.3",
+    "clsx": "^2.1.1",
+    "dejavu-fonts-ttf": "^2.37.3",
+    "lucide-react": "^1.88.0",
+    "next": "16.5.0",
+    "pdfkit": "^0.17.2",
+    "prisma": "^6.19.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "recharts": "^3.11.3",
+    "server-only": "^0.0.1",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@tailwindcss/turbopack": "4.3.3",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/node": "^20",
+    "@types/pdfkit": "^0.17.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "embedded-postgres": "^17.12.0-beta.19",
+    "eslint": "^10",
+    "eslint-config-next": "16.5.0",
+    "tailwindcss": "4.3.3",
+    "typescript": "^5"
+  },
+  "allowScripts": {
+    "@embedded-postgres/windows-x64": true,
+    "@prisma/client": true,
+    "@prisma/engines": true,
+    "esbuild": true,
+    "prisma": true
+  }
+}

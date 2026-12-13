@@ -1,0 +1,36 @@
+# Render Blueprint — free variant: one web service running web + worker
+# (scripts/start-all.mjs). The database is external (Neon free tier):
+# paste its connection strings when Render asks for the sync:false values.
+services:
+  - type: web
+    name: ai-business-planner
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerCommand: node scripts/start-all.mjs
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_DRIVER
+        value: db
+      - key: AI_PROVIDER
+        value: gemini
+      - key: SESSION_SECRET
+        generateValue: true
+      # Telegram allows only A-Z a-z 0-9 _ - here, so generate it yourself (see docs/DEPLOYMENT.md).
+      - key: TELEGRAM_WEBHOOK_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: DIRECT_DATABASE_URL
+        sync: false
+      - key: APP_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_BOT_USERNAME
+        sync: false

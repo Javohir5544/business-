@@ -1,0 +1,40 @@
+name: CI
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: abp
+          POSTGRES_PASSWORD: ci_only_password
+          POSTGRES_DB: abp
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U abp" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://abp:ci_only_password@localhost:5432/abp?schema=public
+      DIRECT_DATABASE_URL: postgresql://abp:ci_only_password@localhost:5432/abp?schema=public
+      APP_URL: http://localhost:3100
+      SESSION_SECRET: ci-only-not-a-secret
+      TELEGRAM_WEBHOOK_SECRET: ci-only-webhook-secret
+      STORAGE_DRIVER: local
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npx prisma migrate deploy
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+      - name: End-to-end against the built server
+        run: |
+          PORT=3100 node .next/standalone/server.js &
+          for i in $(seq 1 30); do curl -sf localhost:3100/api/health && break; sleep 1; done
+          BASE_URL=http://localhost:3100 npm run test:e2e

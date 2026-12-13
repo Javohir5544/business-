@@ -1,0 +1,147 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ───────────── AI Business Planner design tokens ─────────────
+   Editorial-financial look: warm paper, deep ink, teal signal, amber accent. */
+:root {
+  --bg: #f6f4ef;
+  --bg-2: #efece4;
+  --surface: #ffffff;
+  --surface-2: #faf8f4;
+  --ink: #0e1b2c;
+  --ink-2: #33445a;
+  --muted: #6b7a8f;
+  --line: #e3ded3;
+  --line-2: #d4cdbf;
+  --brand: #0f766e;
+  --brand-2: #14b8a6;
+  --brand-soft: #e3f3f0;
+  --accent: #c2620a;
+  --accent-soft: #fdf0e1;
+  --pos: #067647;
+  --neg: #b42318;
+  --neg-soft: #fdecea;
+  --warn: #a15c07;
+  --warn-soft: #fef6e3;
+  --info: #2457c5;
+  --info-soft: #e8effd;
+  --shadow: 0 1px 2px rgb(14 27 44 / 0.04), 0 8px 24px -12px rgb(14 27 44 / 0.12);
+  color-scheme: light;
+}
+.dark {
+  --bg: #0a111d;
+  --bg-2: #0d1626;
+  --surface: #111b2d;
+  --surface-2: #142036;
+  --ink: #e8eef6;
+  --ink-2: #b7c3d4;
+  --muted: #8291a7;
+  --line: #1f2c43;
+  --line-2: #2a3a56;
+  --brand: #2dd4bf;
+  --brand-2: #5eead4;
+  --brand-soft: #0f2f2e;
+  --accent: #f59e0b;
+  --accent-soft: #33240b;
+  --pos: #34d399;
+  --neg: #f87171;
+  --neg-soft: #3a1416;
+  --warn: #fbbf24;
+  --warn-soft: #33270b;
+  --info: #7aa2ff;
+  --info-soft: #14213d;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 32px -16px rgb(0 0 0 / 0.6);
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-bg-2: var(--bg-2);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-2: var(--line-2);
+  --color-brand: var(--brand);
+  --color-brand-2: var(--brand-2);
+  --color-brand-soft: var(--brand-soft);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-pos: var(--pos);
+  --color-neg: var(--neg);
+  --color-neg-soft: var(--neg-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-info: var(--info);
+  --color-info-soft: var(--info-soft);
+  --font-display: var(--font-fraunces), ui-serif, Georgia, serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+  --shadow-card: var(--shadow);
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--ink);
+}
+body {
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "ss01", "cv11";
+}
+.num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+::selection {
+  background: var(--brand-soft);
+}
+
+/* subtle grid texture used on hero/empty states */
+.grid-bg {
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse at 50% 30%, black 20%, transparent 75%);
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.rise {
+  animation: rise 0.55s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+.skeleton {
+  background: linear-gradient(90deg, var(--bg-2) 25%, var(--surface-2) 37%, var(--bg-2) 63%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+  border-radius: 0.5rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rise,
+  .skeleton {
+    animation: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
